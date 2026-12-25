@@ -1,475 +1,364 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  Award,
-  FileCheck2,
-  AlertTriangle,
-  PlusCircle,
   MapPin,
-  Calendar,
-  Sparkles,
-  RefreshCw,
-  Trees,
-  Clock,
-  ShieldCheck,
-  ChevronDown,
-  Compass,
+  Plus,
+  Search,
+  ScanEye,
+  Users,
+  Trophy,
   ArrowRight,
+  Info,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { useAuthStore } from '../store/useAuthStore';
-import type { Report } from '../types';
-import { MapView } from '../components/MapView';
-import { AnimatedCounter } from '../components/ui/AnimatedCounter';
-import { CardSkeleton } from '../components/ui/Skeleton';
-import { useScrollReveal } from '../hooks/useScrollReveal';
+import type { Report, SeverityType } from '../types';
+import { DEMO_REPORTS } from '../data/demoData';
+import { BioButton } from '../components/ui/BioButton';
+import { StatusBadge } from '../components/ui/StatusBadge';
+
+const MapView = lazy(() =>
+  import('../components/map/MapView').then((m) => ({ default: m.MapView }))
+);
 
 interface DashboardProps {
   onOpenReportModal: () => void;
   onOpenAuthModal: () => void;
-  onNavigateTab?: (tab: string) => void;
 }
+
+const SEVERITY_TABS: Array<{ value: 'all' | SeverityType; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'critical', label: 'Critical' },
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+];
 
 export const Dashboard: React.FC<DashboardProps> = ({
   onOpenReportModal,
   onOpenAuthModal,
-  onNavigateTab,
 }) => {
-  const { isAuthenticated, user, fetchCurrentUser } = useAuthStore();
-  const [myReports, setMyReports] = useState<Report[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
-
-  const revealContainerRef = useScrollReveal<HTMLDivElement>();
-
-  const fetchReports = async () => {
-    if (!isAuthenticated) return;
-    setIsLoading(true);
-    try {
-      const res = await api.get<Report[]>('/api/reports/me');
-      setMyReports(res.data);
-    } catch (err) {
-      console.error('Failed to load user reports:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const [reports, setReports] = useState<Report[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [isDemoMode, setIsDemoMode] = useState(false);
+  const [severityFilter, setSeverityFilter] = useState<'all' | SeverityType>('all');
+  const [query, setQuery] = useState('');
+  const [focusedReportId, setFocusedReportId] = useState<number | null>(null);
 
   useEffect(() => {
-    fetchCurrentUser();
-    fetchReports();
-  }, [isAuthenticated]);
+    let active = true;
+    const loadReports = async () => {
+      setLoading(true);
+      try {
+        const res = await api.get('/api/reports');
+        const list = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray(res.data?.reports)
+            ? res.data.reports
+            : [];
+        if (active) {
+          if (list.length > 0) {
+            setReports(list);
+            setIsDemoMode(false);
+          } else {
+            setReports(DEMO_REPORTS);
+            setIsDemoMode(true);
+          }
+        }
+      } catch {
+        if (active) {
+          setReports(DEMO_REPORTS);
+          setIsDemoMode(true);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadReports();
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const getTier = (points: number = 0) => {
-    if (points >= 500) return { title: 'Apex Mangrove Sentinel', color: 'text-emerald-400' };
-    if (points >= 200) return { title: 'Veteran Coastal Warden', color: 'text-teal-400' };
-    if (points >= 50) return { title: 'Active Estuary Ranger', color: 'text-cyan-400' };
-    return { title: 'Apprentice Guardian', color: 'text-emerald-300' };
-  };
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return reports.filter((r) => {
+      if (severityFilter !== 'all' && r.severity !== severityFilter) return false;
+      if (
+        q &&
+        !r.title.toLowerCase().includes(q) &&
+        !r.location.toLowerCase().includes(q) &&
+        !r.description.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [reports, severityFilter, query]);
 
-  const tier = getTier(user?.points);
-
-  const scrollToSection = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
-  };
+  const counts = useMemo(
+    () => ({
+      total: reports.length,
+      validated: reports.filter((r) => r.status === 'validated').length,
+      urgent: reports.filter((r) => r.severity === 'critical' || r.severity === 'high').length,
+    }),
+    [reports]
+  );
 
   return (
-    <div className="dashboard-page">
-      {/* 1. Full-Viewport Hero Section */}
-      <section className="hero-fullscreen">
-        <div className="hero-bg-image" />
-        <div className="hero-overlay" />
-
-        <div className="hero-content">
-          <div className="max-w-3xl">
-            <div className="flex items-center gap-2 mb-3">
-              <span className="badge-pill-emerald flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>Real-Time Coastal Sentinel Network</span>
-              </span>
-              <span className="text-xs text-emerald-300/80 font-mono hidden sm:inline">
-                Satellite Telemetry Active
-              </span>
+    <div className="bg-white text-[#0f1419]">
+      {/* ================================================================
+          1. COMPACT PRODUCT HEADER & INLINE CONTROLS
+          ================================================================ */}
+      <section className="border-b border-[#e2e5e3] bg-[#f5f6f5]">
+        <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <div className="space-y-1">
+              <h1 className="text-2xl font-semibold tracking-tight text-[#0f1419] sm:text-3xl">
+                Mangrove incident monitor
+              </h1>
+              <p className="text-sm text-[#4a5552]">
+                {counts.total} incidents logged · {counts.validated} validated ·{' '}
+                <span className={counts.urgent > 0 ? 'text-[#b42318] font-medium' : ''}>
+                  {counts.urgent} high/critical
+                </span>
+              </p>
             </div>
 
-            <h1 className="display-hero mb-4">
-              Protect. Report. Restore.
-            </h1>
-
-            <p className="display-subtitle text-base sm:text-lg mb-8 max-w-2xl text-gray-200">
-              Empowering frontline coastal communities and AI satellite telemetry to detect illegal deforestation,
-              pollution, and storm damage across vital mangrove ecosystems before irreversible loss occurs.
-            </p>
-
-            <div className="flex flex-wrap items-center gap-4">
-              <button
+            <div className="flex flex-wrap items-center gap-2.5">
+              <BioButton
                 onClick={onOpenReportModal}
-                className="btn-primary flex items-center gap-2 py-3 px-6 text-sm font-semibold shadow-xl shadow-emerald-950/60"
+                leftIcon={<Plus className="h-4 w-4" />}
               >
-                <PlusCircle className="w-5 h-5 text-white" />
-                <span>Report Incident</span>
-              </button>
-
+                Report incident
+              </BioButton>
+              <Link to="/ai-validation" className="no-underline">
+                <BioButton variant="secondary" leftIcon={<ScanEye className="h-4 w-4" />}>
+                  Analyze photo
+                </BioButton>
+              </Link>
               <button
-                onClick={() => scrollToSection('map-section')}
-                className="btn-secondary flex items-center gap-2 py-3 px-6 text-sm font-semibold"
+                type="button"
+                onClick={onOpenAuthModal}
+                className="px-2.5 py-2 text-sm text-[#4a5552] hover:text-[#0f1419] cursor-pointer sm:hidden"
               >
-                <Compass className="w-4 h-4 text-emerald-400" />
-                <span>Explore Interactive Map</span>
+                Sign in
               </button>
             </div>
           </div>
 
-          {/* Dynamic Impact Counters Grid */}
-          <div className="impact-counter-grid">
-            <div className="impact-counter">
-              <div className="impact-number">
-                <AnimatedCounter end={72400} suffix=" Ha" />
-              </div>
-              <div className="impact-label">Hectares Monitored</div>
-            </div>
-
-            <div className="impact-counter">
-              <div className="impact-number">
-                <AnimatedCounter end={1420} suffix="+" />
-              </div>
-              <div className="impact-label">Active Coastal Guardians</div>
-            </div>
-
-            <div className="impact-counter">
-              <div className="impact-number">
-                <AnimatedCounter end={98.4} decimals={1} suffix="%" />
-              </div>
-              <div className="impact-label">AI Anomaly Accuracy</div>
-            </div>
-
-            <div className="impact-counter">
-              <div className="impact-number">
-                <AnimatedCounter end={340} suffix="+" />
-              </div>
-              <div className="impact-label">Threat Reports Validated</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Bouncing Scroll Down Indicator */}
-        <div
-          onClick={() => scrollToSection('quick-actions')}
-          className="scroll-down-indicator"
-          role="button"
-          tabIndex={0}
-          aria-label="Scroll to dashboard overview"
-        >
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-emerald-300/80 mb-1">
-            Explore Overview
-          </span>
-          <ChevronDown className="w-4 h-4 text-emerald-400" />
-        </div>
-      </section>
-
-      {/* Downstream Dashboard Content */}
-      <div className="page-root pt-0" ref={revealContainerRef}>
-        {/* 2. Floating Quick Actions Bar */}
-        <div className="quick-actions-bar reveal" id="quick-actions">
-          <div
-            onClick={onOpenReportModal}
-            className="quick-action-card"
-          >
-            <div className="quick-action-icon bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-              <PlusCircle className="w-6 h-6" />
-            </div>
-            <div className="flex-1">
-              <h3 className="text-white font-bold text-sm flex items-center justify-between">
-                <span>Report Threat</span>
-                <ArrowRight className="w-4 h-4 text-emerald-400/70" />
-              </h3>
-              <p className="text-xs text-gray-400 mt-0.5">Submit geotagged observations</p>
-            </div>
-          </div>
-
-          <div
-            onClick={() => {
-              if (onNavigateTab) {
-                onNavigateTab('ai-validation');
-              } else {
-                scrollToSection('dashboard-map');
-              }
-            }}
-            className="quick-action-card"
-          >
-            <div className="quick-action-icon bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
-              <Sparkles className="w-6 h-6" />
-            </div>
-            <div className="flex-1">
-              <h3 className="text-white font-bold text-sm flex items-center justify-between">
-                <span>AI Spectral Validation</span>
-                <ArrowRight className="w-4 h-4 text-cyan-400/70" />
-              </h3>
-              <p className="text-xs text-gray-400 mt-0.5">Scan drone or satellite imagery</p>
-            </div>
-          </div>
-
-          <div
-            onClick={() => scrollToSection('map-section')}
-            className="quick-action-card"
-          >
-            <div className="quick-action-icon bg-teal-500/10 border border-teal-500/30 text-teal-400">
-              <Compass className="w-6 h-6" />
-            </div>
-            <div className="flex-1">
-              <h3 className="text-white font-bold text-sm flex items-center justify-between">
-                <span>Explore Interactive Map</span>
-                <ArrowRight className="w-4 h-4 text-teal-400/70" />
-              </h3>
-              <p className="text-xs text-gray-400 mt-0.5">Live spatial coordinate viewer</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Personal Guardian Metrics Card */}
-        <div className="dashboard-hero-card reveal mb-10" id="guardian-metrics">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="badge-pill-emerald">Guardian Node Status</span>
-                <span className="text-xs text-gray-400">Monitoring Sector: Global Coastal Delta</span>
-              </div>
-              <h2 className="text-2xl font-extrabold text-white tracking-tight">
-                {isAuthenticated && user
-                  ? `Welcome Back, ${user.username}`
-                  : 'Mangrove Protection Command'}
-              </h2>
-              <p className="text-xs text-gray-300 mt-1 max-w-xl">
-                Track environmental incidents, validate satellite alerts, and earn recognition
-                for safeguarding critical coastal mangrove ecosystems.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={onOpenReportModal}
-                className="btn-primary flex items-center gap-2 py-2.5 px-4 text-xs font-semibold shadow-lg shadow-emerald-950/40"
-              >
-                <PlusCircle className="w-4 h-4 text-white" />
-                <span>New Incident</span>
-              </button>
-              {isAuthenticated && (
-                <button
-                  onClick={fetchReports}
-                  title="Refresh stats"
-                  className="btn-secondary p-2.5"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Stats Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
-            <div className="stat-card">
-              <div className="flex items-center justify-between">
-                <span className="stat-label">Conservation Points</span>
-                <div className="stat-icon-wrapper text-emerald-400 bg-emerald-950/50">
-                  <Award className="w-5 h-5" />
-                </div>
-              </div>
-              <div className="stat-value text-emerald-400">{user?.points || 0}</div>
-              <div className="stat-subtext">Earn +25 pts per verified report</div>
-            </div>
-
-            <div className="stat-card">
-              <div className="flex items-center justify-between">
-                <span className="stat-label">My Submissions</span>
-                <div className="stat-icon-wrapper text-cyan-400 bg-cyan-950/50">
-                  <FileCheck2 className="w-5 h-5" />
-                </div>
-              </div>
-              <div className="stat-value text-cyan-400">
-                {user?.reports_count || myReports.length}
-              </div>
-              <div className="stat-subtext">Logged to permanent ledger</div>
-            </div>
-
-            <div className="stat-card">
-              <div className="flex items-center justify-between">
-                <span className="stat-label">Guardian Rank</span>
-                <div className="stat-icon-wrapper text-teal-400 bg-teal-950/50">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-              </div>
-              <div className={`stat-value text-base mt-2 font-bold ${tier.color}`}>
-                {tier.title}
-              </div>
-              <div className="stat-subtext">Community Field Sentinel</div>
-            </div>
-
-            <div className="stat-card">
-              <div className="flex items-center justify-between">
-                <span className="stat-label">AI Validation Rate</span>
-                <div className="stat-icon-wrapper text-amber-400 bg-amber-950/50">
-                  <Sparkles className="w-5 h-5" />
-                </div>
-              </div>
-              <div className="stat-value text-amber-400">96.4%</div>
-              <div className="stat-subtext">Spectral satellite confidence</div>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Live Map Section with Glassmorphic Overlays */}
-        <div className="mt-8 reveal reveal-delay-1 mb-12" id="map-section">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-emerald-400" />
-                <span>Coastal Telemetry & Spatial Incident Map</span>
-              </h3>
-              <p className="text-xs text-gray-400 mt-0.5">
-                Live spatial coordinates of mangrove threats, automated cluster groups, and delta observations
-              </p>
-            </div>
-          </div>
-
-          <MapView fullWidth />
-        </div>
-
-        {/* 4. My Reports Grid with Staggered Reveal and Skeleton Loading */}
-        <div className="mt-10 reveal reveal-delay-2 mb-14" id="incident-reports">
-          <div className="flex items-center justify-between mb-6">
-            <div>
-              <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                <Trees className="w-5 h-5 text-emerald-400" />
-                <span>My Incident Reports</span>
-              </h3>
-              <p className="text-xs text-gray-400 mt-0.5">
-                Live updates on status, severity classification, and automated spectral analysis
-              </p>
-            </div>
-          </div>
-
-          {isLoading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {[1, 2, 3].map((n) => (
-                <CardSkeleton key={n} />
-              ))}
-            </div>
-          ) : !isAuthenticated ? (
-            <div className="empty-state-card text-center py-14">
-              <div className="w-12 h-12 rounded-full bg-emerald-950/70 border border-emerald-500/20 flex items-center justify-center mx-auto mb-4 text-emerald-400">
-                <Trees className="w-6 h-6" />
-              </div>
-              <h4 className="text-lg font-bold text-white">Sign in to track your submissions</h4>
-              <p className="text-sm text-gray-400 max-w-md mx-auto mt-1 mb-6">
-                Create an account or login to file incident alerts, climb the community leaderboard, and help coastal patrol units respond fast.
-              </p>
-              <button onClick={onOpenAuthModal} className="btn-primary">
-                Sign In to TidalTrees
-              </button>
-            </div>
-          ) : myReports.length === 0 ? (
-            <div className="empty-state-card text-center py-14">
-              <div className="w-12 h-12 rounded-full bg-emerald-950/70 border border-emerald-500/20 flex items-center justify-center mx-auto mb-4 text-emerald-400">
-                <PlusCircle className="w-6 h-6" />
-              </div>
-              <h4 className="text-lg font-bold text-white">No incidents reported yet</h4>
-              <p className="text-sm text-gray-400 max-w-md mx-auto mt-1 mb-6">
-                You haven't logged any mangrove threats. Spot deforestation, trash dumping, or reclamation? Submit an alert now.
-              </p>
-              <button onClick={onOpenReportModal} className="btn-primary">
-                Report First Incident
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {myReports.map((report) => (
-                <div key={report.id} className="report-card card-tilt">
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <span className={`severity-badge severity-${report.severity}`}>
-                      <AlertTriangle className="w-3 h-3 inline mr-1" />
-                      <span className="uppercase text-[11px] font-bold">{report.severity}</span>
-                    </span>
-                    <span className={`status-badge status-${report.status}`}>
-                      <Clock className="w-3 h-3 inline mr-1" />
-                      <span className="capitalize text-[11px] font-medium">{report.status}</span>
-                    </span>
-                  </div>
-
-                  <h4 className="text-base font-bold text-white line-clamp-1 mb-2">
-                    {report.title}
-                  </h4>
-                  <p className="text-xs text-gray-300 line-clamp-3 mb-4 leading-relaxed">
-                    {report.description}
-                  </p>
-
-                  <div className="pt-3 border-t border-gray-800/80 text-xs text-gray-400 space-y-1.5">
-                    <div className="flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                      <span className="truncate">{report.location}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] text-gray-500">
-                      <span className="flex items-center gap-1">
-                        <Calendar className="w-3 h-3" />
-                        {new Date(report.created_at).toLocaleDateString()}
-                      </span>
-                      {report.ai_confidence && (
-                        <span className="text-emerald-400/90 font-medium flex items-center gap-1">
-                          <Sparkles className="w-3 h-3" />
-                          AI Score: {Math.round(report.ai_confidence * 100)}%
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
+          {isDemoMode && (
+            <div className="mt-4 flex items-center gap-2 rounded-md border border-[#f0d9a8] bg-[#fef6e7] px-3 py-2 text-xs text-[#7c490d]">
+              <Info className="h-4 w-4 shrink-0 text-[#b77014]" />
+              <span>
+                Backend API unavailable — showing sample preview reports. Connect the FastAPI server for live PostGIS data.
+              </span>
             </div>
           )}
         </div>
+      </section>
 
-        {/* 5. "How It Works" 3-Step Visual Narrative */}
-        <div className="mt-14 reveal reveal-delay-3 pb-8">
-          <div className="text-center max-w-xl mx-auto mb-10">
-            <span className="badge-pill-emerald inline-block mb-2">Conservation Workflow</span>
-            <h3 className="text-2xl font-extrabold text-white">How TidalTrees Works</h3>
-            <p className="text-xs text-gray-400 mt-1">
-              Closing the loop between citizen vigilance, satellite AI classification, and ground-level coastal response.
-            </p>
+      {/* ================================================================
+          2. LIVE SPLIT-PANE WORKSPACE (MAP + FILTERABLE INCIDENT LIST)
+          ================================================================ */}
+      <section className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+        <div className="grid gap-0 overflow-hidden rounded-lg border border-[#e2e5e3] lg:grid-cols-12">
+          {/* Interactive Map Pane */}
+          <div className="relative bg-[#e9ecea] lg:col-span-8 min-h-[420px] lg:min-h-[580px]">
+            <Suspense
+              fallback={
+                <div className="flex h-full min-h-[420px] items-center justify-center text-xs text-[#4a5552]">
+                  Loading map…
+                </div>
+              }
+            >
+              <MapView
+                reports={filtered}
+                height="100%"
+                zoom={3}
+                focusedReportId={focusedReportId}
+                onSelectReport={(report) => setFocusedReportId(report.id)}
+              />
+            </Suspense>
           </div>
 
-          <div className="how-it-works-grid">
-            <div className="how-step-card">
-              <span className="step-num-badge">01</span>
-              <h4 className="text-base font-bold text-white mb-2 flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-emerald-400" />
-                <span>Detect & Report</span>
-              </h4>
-              <p className="text-xs text-gray-300 leading-relaxed">
-                Capture geo-tagged coastal observations, photographic evidence, and initial damage severity using any mobile device or browser.
-              </p>
+          {/* Right Incident Feed Pane */}
+          <div className="flex max-h-[580px] flex-col border-t border-[#e2e5e3] bg-white lg:col-span-4 lg:border-l lg:border-t-0">
+            {/* Search & Severity Filters */}
+            <div className="space-y-3 border-b border-[#e2e5e3] p-4">
+              <div className="relative">
+                <label htmlFor="home-incident-search" className="sr-only">
+                  Search incidents
+                </label>
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6c7773]" />
+                <input
+                  id="home-incident-search"
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search location or threat…"
+                  className="bio-input pl-9"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by severity">
+                {SEVERITY_TABS.map((tab) => {
+                  const active = severityFilter === tab.value;
+                  return (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setSeverityFilter(tab.value);
+                        setFocusedReportId(null);
+                      }}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#0f1419] text-white'
+                          : 'bg-[#f5f6f5] text-[#4a5552] hover:bg-[#e8ebe9]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+                {focusedReportId !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setFocusedReportId(null)}
+                    className="ml-auto text-xs font-medium text-[#0d6e4f] hover:underline cursor-pointer"
+                  >
+                    Reset map
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="how-step-card">
-              <span className="step-num-badge">02</span>
-              <h4 className="text-base font-bold text-white mb-2 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-cyan-400" />
-                <span>AI Spectral Analysis</span>
-              </h4>
-              <p className="text-xs text-gray-300 leading-relaxed">
-                Multi-spectral computer vision cross-references NDVI vegetation canopy disruption and scores anomaly threat confidence automatically.
-              </p>
+            {/* Scrollable Incident List */}
+            <div className="flex-1 divide-y divide-[#eceeea] overflow-y-auto">
+              {loading ? (
+                <div className="p-6 text-xs text-[#6c7773]">Loading incidents…</div>
+              ) : filtered.length === 0 ? (
+                <div className="p-6 text-center space-y-2">
+                  <p className="text-sm font-medium text-[#0f1419]">No matching reports</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      setSeverityFilter('all');
+                    }}
+                    className="text-xs font-medium text-[#0d6e4f] hover:underline cursor-pointer"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              ) : (
+                filtered.map((item) => {
+                  const active = item.id === focusedReportId;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setFocusedReportId(active ? null : item.id)}
+                      className={`block w-full px-4 py-3.5 text-left transition-colors cursor-pointer ${
+                        active ? 'bg-[#edf7f3]' : 'hover:bg-[#f5f6f5]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <StatusBadge kind={item.severity} />
+                        <StatusBadge kind={item.status} />
+                      </div>
+                      <h2 className="mt-2 text-sm font-semibold leading-snug text-[#0f1419]">
+                        {item.title}
+                      </h2>
+                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#4a5552]">
+                        {item.description}
+                      </p>
+                      <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#6c7773]">
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{item.location}</span>
+                        </span>
+                        {typeof item.ai_confidence === 'number' && (
+                          <span className="font-mono-data shrink-0 text-[#0d6e4f]">
+                            AI {Math.round(item.ai_confidence * 100)}%
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
             </div>
 
-            <div className="how-step-card">
-              <span className="step-num-badge">03</span>
-              <h4 className="text-base font-bold text-white mb-2 flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-teal-400" />
-                <span>Ranger Deployment</span>
-              </h4>
-              <p className="text-xs text-gray-300 leading-relaxed">
-                Coastal guardians and local forest patrol units receive actionable dispatch alerts to initiate on-site restoration and enforcement.
-              </p>
+            <div className="border-t border-[#e2e5e3] bg-[#f5f6f5] px-4 py-2.5 flex items-center justify-between text-xs">
+              <span className="text-[#4a5552]">Showing {filtered.length} of {reports.length}</span>
+              <Link
+                to="/map"
+                className="inline-flex items-center gap-1 font-medium text-[#0d6e4f] hover:underline no-underline"
+              >
+                Full map <ArrowRight className="h-3 w-3" />
+              </Link>
             </div>
           </div>
         </div>
-      </div>
+      </section>
+
+      {/* ================================================================
+          3. DIRECT TOOL LINKS
+          ================================================================ */}
+      <section className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+        <div className="grid gap-4 md:grid-cols-3">
+          <Link
+            to="/ai-validation"
+            className="group rounded-lg border border-[#e2e5e3] bg-white p-5 no-underline transition-colors hover:border-[#0d6e4f]/50 hover:bg-[#f5f6f5]"
+          >
+            <ScanEye className="h-5 w-5 text-[#0d6e4f]" />
+            <h3 className="mt-3 text-base font-semibold text-[#0f1419]">
+              AI Photo Analysis
+            </h3>
+            <p className="mt-1 text-sm text-[#4a5552]">
+              Upload a mangrove photo for Gemini 1.5 Flash threat screening with magic-byte validation.
+            </p>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#0d6e4f]">
+              Open tool <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </Link>
+
+          <Link
+            to="/community"
+            className="group rounded-lg border border-[#e2e5e3] bg-white p-5 no-underline transition-colors hover:border-[#0d6e4f]/50 hover:bg-[#f5f6f5]"
+          >
+            <Users className="h-5 w-5 text-[#0d6e4f]" />
+            <h3 className="mt-3 text-base font-semibold text-[#0f1419]">
+              Regional Guardians
+            </h3>
+            <p className="mt-1 text-sm text-[#4a5552]">
+              Browse community field dispatches and coastal protection unit contacts.
+            </p>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#0d6e4f]">
+              View directory <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </Link>
+
+          <Link
+            to="/leaderboard"
+            className="group rounded-lg border border-[#e2e5e3] bg-white p-5 no-underline transition-colors hover:border-[#0d6e4f]/50 hover:bg-[#f5f6f5]"
+          >
+            <Trophy className="h-5 w-5 text-[#0d6e4f]" />
+            <h3 className="mt-3 text-base font-semibold text-[#0f1419]">
+              Contributor Rankings
+            </h3>
+            <p className="mt-1 text-sm text-[#4a5552]">
+              Redis-cached leaderboard tracking verified reports and stewardship points.
+            </p>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#0d6e4f]">
+              See rankings <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </Link>
+        </div>
+      </section>
     </div>
   );
 };

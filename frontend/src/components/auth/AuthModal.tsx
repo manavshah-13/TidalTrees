@@ -1,198 +1,220 @@
 import React, { useState } from 'react';
-import { X, Lock, User as UserIcon, Mail, Loader2, ArrowRight } from 'lucide-react';
+import { X, LogIn, UserPlus } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { api } from '../../api/client';
+import { authAPI } from '../../api/client';
 import { useAuthStore } from '../../store/useAuthStore';
-import type { User } from '../../types';
+import { useDialogAccessibility } from '../../hooks/useDialogAccessibility';
+import { BioButton } from '../ui/BioButton';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  defaultMode?: 'login' | 'register';
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({
-  isOpen,
-  onClose,
-  defaultMode = 'login',
-}) => {
+const INPUT_CLASS =
+  'w-full rounded-xl border border-[#0f1419]/16 bg-input-bg/90 px-3.5 py-2.5 text-base sm:text-sm text-ink-primary placeholder-ink-muted focus:border-[#0d6e4f]/70 focus-visible:outline-2 focus-visible:outline-[#0d6e4f] focus-visible:outline-offset-0';
+
+export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const { login } = useAuthStore();
-  const [isLogin, setIsLogin] = useState<boolean>(defaultMode === 'login');
-  const [username, setUsername] = useState<string>('');
-  const [password, setPassword] = useState<string>('');
-  const [email, setEmail] = useState<string>('');
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  const dialogRef = useDialogAccessibility(isOpen, onClose);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password.trim()) {
-      toast.error('Username and password are required');
+    setErrorMsg(null);
+    if (!username.trim() || !password) {
+      setErrorMsg('Username and password are required.');
+      return;
+    }
+    if (mode === 'register' && password.length < 6) {
+      setErrorMsg('Password must be at least 6 characters.');
       return;
     }
 
-    setIsLoading(true);
-    const toastId = toast.loading(isLogin ? 'Authenticating...' : 'Creating your account...');
-
+    setLoading(true);
     try {
-      if (isLogin) {
-        const res = await api.post<{ access_token: string }>('/api/auth/login', {
-          username: username.trim(),
-          password: password.trim(),
-        });
-        const token = res.data.access_token;
-        localStorage.setItem('token', token);
-
-        // Fetch current user details
-        const meRes = await api.get<User>('/api/auth/me', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-
-        login(token, meRes.data);
-        toast.success(`Welcome back, ${meRes.data.username}!`, { id: toastId });
-        onClose();
+      if (mode === 'register') {
+        await authAPI.register({ username: username.trim(), email: email.trim(), password });
+        toast.success('Account created! Sign in with your credentials.');
+        setMode('login');
+        setPassword('');
       } else {
-        // Register
-        await api.post('/api/auth/register', {
-          username: username.trim(),
-          password: password.trim(),
-          email: email.trim() || null,
-        });
-
-        // Automatically log in
-        const loginRes = await api.post<{ access_token: string }>('/api/auth/login', {
-          username: username.trim(),
-          password: password.trim(),
-        });
-        const token = loginRes.data.access_token;
+        const res = await authAPI.login({ username: username.trim(), password });
+        const token = res.data?.access_token;
+        if (!token) throw new Error('No token received');
         localStorage.setItem('token', token);
-
-        const meRes = await api.get<User>('/api/auth/me', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-
+        const meRes = await authAPI.getMe();
         login(token, meRes.data);
-        toast.success(`Account created! Welcome to TidalTrees, ${username}.`, {
-          id: toastId,
-        });
+        toast.success(`Welcome back, ${meRes.data.username}`);
         onClose();
       }
-    } catch (err: any) {
-      const msg =
-        err.response?.data?.detail ||
-        err.response?.data?.message ||
-        (isLogin ? 'Invalid credentials' : 'Registration failed');
-      toast.error(msg, { id: toastId });
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      if (typeof detail === 'string') {
+        setErrorMsg(detail);
+      } else if (status === 401) {
+        setErrorMsg('Invalid username or password.');
+      } else if (status === 429) {
+        setErrorMsg('Too many attempts. Please wait a moment before trying again.');
+      } else {
+        setErrorMsg('Unable to reach the authentication server. Check your connection.');
+      }
+      toast.error('Authentication failed.');
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
   };
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal-container max-w-md">
-        <div className="modal-header">
-          <div className="flex items-center gap-2">
-            <div className="icon-badge-emerald">
-              <Lock className="w-5 h-5 text-emerald-400" />
-            </div>
-            <h2 className="text-xl font-bold text-white">
-              {isLogin ? 'Guardian Sign In' : 'Join TidalTrees'}
-            </h2>
-          </div>
-          <button onClick={onClose} className="close-button" aria-label="Close">
-            <X className="w-5 h-5 text-gray-400 hover:text-white" />
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[#0f1419]/45 p-4 backdrop-blur-md"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-modal-title"
+        tabIndex={-1}
+        className="bio-glass-strong relative w-full max-w-md rounded-md p-6 sm:p-7 animate-page-enter focus:outline-none"
+      >
+        <div className="flex items-center justify-between">
+          <h2 id="auth-modal-title" className="font-display text-xl font-semibold text-ink-primary">
+            {mode === 'login' ? 'Sign in to TidalTrees' : 'Join as a steward'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close auth modal"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-secondary hover:bg-[#f5f6f5] hover:text-ink-primary cursor-pointer"
+          >
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Tab switch */}
-        <div className="flex border-b border-gray-700/60 mx-6 mt-2">
+        <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-[#0f1419]/14 bg-input-bg p-1">
           <button
             type="button"
-            onClick={() => setIsLogin(true)}
-            className={`flex-1 py-3 text-sm font-semibold border-b-2 transition-all ${
-              isLogin
-                ? 'border-emerald-400 text-emerald-400'
-                : 'border-transparent text-gray-400 hover:text-gray-200'
+            aria-pressed={mode === 'login'}
+            onClick={() => {
+              setMode('login');
+              setErrorMsg(null);
+            }}
+            className={`min-h-[40px] rounded-lg py-2 text-xs font-medium cursor-pointer transition-colors ${
+              mode === 'login'
+                ? 'bg-[#0d6e4f]/12 text-[#0f1419]'
+                : 'text-ink-secondary hover:text-ink-primary'
             }`}
           >
             Sign In
           </button>
           <button
             type="button"
-            onClick={() => setIsLogin(false)}
-            className={`flex-1 py-3 text-sm font-semibold border-b-2 transition-all ${
-              !isLogin
-                ? 'border-emerald-400 text-emerald-400'
-                : 'border-transparent text-gray-400 hover:text-gray-200'
+            aria-pressed={mode === 'register'}
+            onClick={() => {
+              setMode('register');
+              setErrorMsg(null);
+            }}
+            className={`min-h-[40px] rounded-lg py-2 text-xs font-medium cursor-pointer transition-colors ${
+              mode === 'register'
+                ? 'bg-[#0d6e4f]/12 text-[#0f1419]'
+                : 'text-ink-secondary hover:text-ink-primary'
             }`}
           >
             Register
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        {errorMsg && (
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-[#b42318]/40 bg-[#f7e7e4] px-3.5 py-2.5 text-xs text-[#8c2718]"
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label className="input-label">Username</label>
-            <div className="relative">
-              <UserIcon className="w-4 h-4 text-gray-400 absolute left-3 top-3.5" />
-              <input
-                type="text"
-                required
-                placeholder="mangrove_sentinel"
-                className="styled-input pl-10"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
-            </div>
+            <label htmlFor="auth-username" className="mb-1.5 block text-xs text-ink-secondary">
+              Username
+            </label>
+            <input
+              id="auth-username"
+              type="text"
+              required
+              autoComplete="username"
+              maxLength={64}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="coastal_ranger"
+              className={INPUT_CLASS}
+            />
           </div>
 
-          {!isLogin && (
+          {mode === 'register' && (
             <div>
-              <label className="input-label">Email (Optional)</label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-gray-400 absolute left-3 top-3.5" />
-                <input
-                  type="email"
-                  placeholder="sentinel@coastal.org"
-                  className="styled-input pl-10"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </div>
+              <label htmlFor="auth-email" className="mb-1.5 block text-xs text-ink-secondary">
+                Email
+              </label>
+              <input
+                id="auth-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.org"
+                className={INPUT_CLASS}
+              />
             </div>
           )}
 
           <div>
-            <label className="input-label">Password</label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-gray-400 absolute left-3 top-3.5" />
-              <input
-                type="password"
-                required
-                placeholder="••••••••"
-                className="styled-input pl-10"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
+            <label htmlFor="auth-password" className="mb-1.5 block text-xs text-ink-secondary">
+              Password
+            </label>
+            <input
+              id="auth-password"
+              type="password"
+              required
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className={INPUT_CLASS}
+            />
           </div>
 
-          <button
+          <BioButton
             type="submit"
-            disabled={isLoading}
-            className="btn-primary w-full flex items-center justify-center gap-2 mt-6 py-3 font-semibold"
+            disabled={loading}
+            className="w-full"
+            leftIcon={
+              mode === 'login' ? (
+                <LogIn className="h-4 w-4" />
+              ) : (
+                <UserPlus className="h-4 w-4" />
+              )
+            }
           >
-            {isLoading ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
-            ) : (
-              <>
-                <span>{isLogin ? 'Sign In to Portal' : 'Create Guardian Account'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
-          </button>
+            {loading
+              ? 'Processing...'
+              : mode === 'login'
+                ? 'Sign In'
+                : 'Create Account'}
+          </BioButton>
         </form>
       </div>
     </div>
